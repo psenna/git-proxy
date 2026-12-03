@@ -58,9 +58,9 @@ func repoSlug(repo string) string {
 // synthesized x-access-token:<token> form for GitHub PATs). It does not cover
 // SSH upstreams (those will need a per-mirror credential helper, to be added
 // with the SSH frontend / richer upstreams). The userinfo is embedded in the
-// mirror's remote.origin.url at clone time and is NOT re-read on Refresh, so a
-// credential change requires a mirror Repair (re-clone) or a proxy restart to
-// take effect. creds==nil means no credentials are attached (passthrough/test
+// mirror's remote.origin.url at clone time and is NOT re-read on Refresh; Open
+// re-syncs it for a reused mirror, so a credential change takes effect on the
+// next proxy restart (or a mirror Repair). creds==nil means no credentials are attached (passthrough/test
 // upstreams).
 func upstreamRepoURL(upstreamURL, repo string, creds port.CredentialStore) string {
 	base := strings.TrimRight(upstreamURL, "/")
@@ -101,6 +101,8 @@ func Open(ctx context.Context, upstreamURL, repo, root string, creds port.Creden
 		if err := cloneMirror(ctx, dir, repoURL); err != nil {
 			return nil, fmt.Errorf("gitx: open mirror for %q: %w", repo, err)
 		}
+	} else if err := syncRemoteURL(ctx, dir, repoURL); err != nil {
+		return nil, fmt.Errorf("gitx: open mirror for %q: %w", repo, err)
 	}
 	// Disable background auto-gc on the mirror: Refresh (fetch) and
 	// IngestPackfile (index-pack) can schedule `git gc --auto` asynchronously,
@@ -130,6 +132,24 @@ func mirrorExists(ctx context.Context, dir string) bool {
 		return false
 	}
 	return true
+}
+
+// syncRemoteURL re-points an existing mirror's origin at repoURL when the URL
+// recorded at clone time differs (e.g. the profile's credential was rotated
+// since the mirror was cloned). Without this a reused mirror keeps fetching
+// with the stale embedded credential and every Refresh fails upstream auth.
+func syncRemoteURL(ctx context.Context, dir, repoURL string) error {
+	out, err := runGit(ctx, dir, "config", "--get", "remote.origin.url")
+	if err != nil {
+		return fmt.Errorf("read mirror remote url: %w", err)
+	}
+	if strings.TrimSpace(string(out)) == repoURL {
+		return nil
+	}
+	if _, err := runGit(ctx, dir, "remote", "set-url", "origin", repoURL); err != nil {
+		return fmt.Errorf("update mirror remote url: %w", err)
+	}
+	return nil
 }
 
 // cloneMirror runs `git clone --mirror <url> <dir>` with ctx.

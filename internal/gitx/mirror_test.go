@@ -529,6 +529,43 @@ func TestMirrorOpenCachedReopen(t *testing.T) {
 	}
 }
 
+// TestMirrorReopenSyncsStaleRemoteURL guards the stale-credential bug: the
+// upstream URL (with its embedded credential) is written into the mirror's
+// remote.origin.url at clone time, so a mirror that outlives a credential
+// change (rotated token, proxy restart, persistent mirror volume) kept fetching
+// with the old URL and failed with "Invalid username or token". Reopening the
+// mirror must re-point origin at the URL built from the current credentials so
+// the next Refresh uses it.
+func TestMirrorReopenSyncsStaleRemoteURL(t *testing.T) {
+	gitBinary(t)
+	ctx := context.Background()
+
+	source := t.TempDir()
+	makeSourceRepo(t, source, 1)
+
+	oldRoot := t.TempDir()
+	makeBareUpstream(t, filepath.Join(oldRoot, "up.git"), source)
+	newRoot := t.TempDir()
+	makeBareUpstream(t, filepath.Join(newRoot, "up.git"), source)
+
+	root := t.TempDir()
+	if _, err := gitx.Open(ctx, "file://"+oldRoot, "up.git", root, nil); err != nil {
+		t.Fatalf("Open (old upstream): %v", err)
+	}
+	// The old upstream URL stops working, as a revoked/rotated credential would.
+	if err := os.RemoveAll(oldRoot); err != nil {
+		t.Fatalf("remove old upstream: %v", err)
+	}
+
+	m, err := gitx.Open(ctx, "file://"+newRoot, "up.git", root, nil)
+	if err != nil {
+		t.Fatalf("Open (new upstream): %v", err)
+	}
+	if err := m.Refresh(ctx); err != nil {
+		t.Fatalf("Refresh after reopen with new upstream URL: %v", err)
+	}
+}
+
 // TestMirror_ConcurrentRefreshIngestIsAncestorNoLockError spawns N goroutines
 // that each Refresh, IngestPackfile, and IsAncestor through the SAME mirror
 // concurrently — the shared-bare-dir scenario of concurrent pushes to one repo.
