@@ -11,7 +11,7 @@ permissions:
 env:
   # Pin the Go toolchain to a version with no known stdlib vulnerabilities
   # (govulncheck fails on vulnerable toolchains).
-  GO_VERSION: "1.26.6"
+  GO_VERSION: "1.26.11"
 
 jobs:
   lint:
